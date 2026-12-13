@@ -21,7 +21,9 @@
 param(
     [switch]$SelfTest,
     [switch]$LoadOnly,
-    [switch]$SmokeTest
+    [switch]$SmokeTest,
+    # 仅用于自动化验证：界面显示若干毫秒后自动关闭，用来确认退出流程
+    [int]$AutoCloseMs = 0
 )
 
 $ErrorActionPreference = 'Stop'
@@ -31,11 +33,47 @@ Set-StrictMode -Version 2.0
 # 常量与定义
 # =====================================================================
 
-$script:Root        = if ($PSScriptRoot) { $PSScriptRoot } else { Split-Path -Parent $MyInvocation.MyCommand.Path }
+# 根目录：编译成 exe 后 $PSScriptRoot 可能为空或不可靠，优先取可执行文件所在目录
+function Resolve-AppRoot {
+    $cands = New-Object System.Collections.ArrayList
+
+    # 1) 环境变量（测试用）
+    if ($env:PGRSW_ROOT) { [void]$cands.Add($env:PGRSW_ROOT) }
+    # 2) 脚本目录（直接跑 .ps1 时最准）
+    if ($PSScriptRoot) { [void]$cands.Add($PSScriptRoot) }
+    # 3) 编译后的入口程序目录
+    try {
+        $asm = [System.Reflection.Assembly]::GetEntryAssembly()
+        if ($asm -and $asm.Location) { [void]$cands.Add((Split-Path -Parent $asm.Location)) }
+    }
+    catch { }
+    # 4) 进程映像目录
+    try { [void]$cands.Add((Split-Path -Parent ([System.Diagnostics.Process]::GetCurrentProcess().MainModule.FileName))) }
+    catch { }
+
+    # 优先选已经有本工具痕迹的目录；都没有就取第一个存在的
+    foreach ($c in $cands) {
+        if (-not $c) { continue }
+        if (Test-Path -LiteralPath (Join-Path $c 'PGRSwitcher.ps1')) { return (Resolve-Path -LiteralPath $c).Path }
+    }
+    foreach ($c in $cands) {
+        if ($c -and (Test-Path -LiteralPath $c)) { return (Resolve-Path -LiteralPath $c).Path }
+    }
+    return (Split-Path -Parent $MyInvocation.MyCommand.Path)
+}
+
+$script:Root        = Resolve-AppRoot
 $script:ProfileDir  = Join-Path $script:Root 'profiles'
 $script:BackupRoot  = Join-Path $script:Root '_backup'
 $script:ConfigFile  = Join-Path $script:Root 'config.json'
 $script:LogFile     = Join-Path $script:Root 'switcher.log'
+$script:IconFile    = Join-Path $script:Root 'app.ico'
+
+# 启动器下载页
+$script:DownloadUrls = [ordered]@{
+    'official' = 'https://pns.kurogames-ads.com/'
+    'bilibili' = 'https://www.biligame.com/detail/?id=114996'
+}
 
 # 渠道定义：身份三元组 + 显示名
 $script:Channels = [ordered]@{
@@ -80,8 +118,15 @@ $script:CaptureFullExtra = @(
 # 日志
 # =====================================================================
 
-function Write-Log {
-    param([string]$Message, [string]$Level = 'INFO')
+# 退出程序。打包成 exe 后宿主有自己的消息循环，必须先 Application::Exit()
+# 让宿主的消息泵返回，再 Environment::Exit 才真正结束进程，否则会留下隐形进程。
+function Stop-App {
+    param([int]$Code = 0)
+    try { [System.Windows.Forms.Application]::Exit() } catch { }
+    [Environment]::Exit($Code)
+}
+
+function Write-Log {    param([string]$Message, [string]$Level = 'INFO')
     try {
         $line = '{0} [{1}] {2}' -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $Level, $Message
         Add-Content -LiteralPath $script:LogFile -Value $line -Encoding UTF8
@@ -125,13 +170,38 @@ function Find-LauncherFromRegistry {
     return $null
 }
 
+function Get-ScanRoots {
+    # 常见安装位置：各盘 Games / Program Files / 盘根
+    $roots = New-Object System.Collections.ArrayList
+    foreach ($d in ([System.IO.DriveInfo]::GetDrives())) {
+        if (-not $d.IsReady) { continue }
+        if ($d.DriveType -ne [System.IO.DriveType]::Fixed) { continue }
+        $r = $d.RootDirectory.FullName
+        foreach ($sub in @('Games', 'Program Files', 'Program Files (x86)', 'Game')) {
+            [void]$roots.Add((Join-Path $r $sub))
+        }
+        [void]$roots.Add($r)
+    }
+    [void]$roots.Add((Join-Path $env:LOCALAPPDATA 'Programs'))
+    return @($roots | Where-Object { Test-Path -LiteralPath $_ })
+}
+
 function Find-MultiLauncher {
-    # 多游戏启动器（KuroGames Launcher）：按常见根目录找
-    $roots = @('D:\Games', 'C:\Games', 'E:\Games')
-    foreach ($r in $roots) {
-        if (-not (Test-Path -LiteralPath $r)) { continue }
+    # 官服多游戏启动器（KuroGames Launcher）
+    # 1) 注册表里所有 KRLauncher 记录（含其它平台号）
+    $base = 'HKCU:\Software\kurogame\KRLauncher'
+    if (Test-Path $base) {
+        foreach ($key in (Get-ChildItem $base -ErrorAction SilentlyContinue)) {
+            $p = (Get-ItemProperty $key.PSPath -ErrorAction SilentlyContinue).SingleLauncherInstallPath
+            if (-not $p) { continue }
+            $exe = Join-Path $p 'launcher.exe'
+            if ((Test-Path -LiteralPath $exe) -and ($key.PSChildName -notlike '*_10011')) { return $exe }
+        }
+    }
+    # 2) 扫常见根目录，目录名像 Kuro/Launcher 且含 launcher.exe
+    foreach ($r in (Get-ScanRoots)) {
         $hit = Get-ChildItem -LiteralPath $r -Directory -ErrorAction SilentlyContinue |
-            Where-Object { $_.Name -match 'Kuro.*Launcher' } |
+            Where-Object { $_.Name -match 'Kuro' -and $_.Name -match 'Launcher' } |
             ForEach-Object { Join-Path $_.FullName 'launcher.exe' } |
             Where-Object { Test-Path -LiteralPath $_ } |
             Select-Object -First 1
@@ -144,21 +214,33 @@ function Find-GameDir {
     param([string]$Hint)
     if ($Hint -and (Test-Path -LiteralPath (Join-Path $Hint 'PGR.exe'))) { return $Hint }
 
-    # 从启动器安装目录推：<install>\Punishing Gray Raven Game
-    $installs = @()
+    # 1) 从启动器安装目录推：<install>\Punishing Gray Raven Game 等
+    $installs = New-Object System.Collections.ArrayList
     $reg = Find-LauncherFromRegistry -PlatformId '10011'
-    if ($reg) { $installs += (Split-Path -Parent $reg) }
+    if ($reg) { [void]$installs.Add((Split-Path -Parent $reg)) }
 
-    $candidates = @()
+    $candidates = New-Object System.Collections.ArrayList
     foreach ($i in $installs) {
-        $candidates += (Join-Path $i 'Punishing Gray Raven Game')
-        $candidates += (Join-Path $i 'Punishing Gray Raven\Punishing Gray Raven Game')
+        [void]$candidates.Add((Join-Path $i 'Punishing Gray Raven Game'))
+        [void]$candidates.Add((Join-Path $i 'Punishing Gray Raven\Punishing Gray Raven Game'))
         foreach ($sub in (Get-ChildItem -LiteralPath $i -Directory -ErrorAction SilentlyContinue)) {
-            $candidates += (Join-Path $sub.FullName 'Punishing Gray Raven Game')
+            [void]$candidates.Add((Join-Path $sub.FullName 'Punishing Gray Raven Game'))
         }
     }
-    $candidates += 'D:\Games\Punishing Gray Raven bilibili\Punishing Gray Raven Game'
-    $candidates += 'D:\Games\Punishing Gray Raven\Punishing Gray Raven Game'
+
+    # 2) 扫常见根目录，找 *\Punishing Gray Raven Game 与 *\*\Punishing Gray Raven Game
+    foreach ($r in (Get-ScanRoots)) {
+        foreach ($d1 in (Get-ChildItem -LiteralPath $r -Directory -ErrorAction SilentlyContinue |
+                    Where-Object { $_.Name -match 'Punishing|PGR|战双' })) {
+            [void]$candidates.Add((Join-Path $d1.FullName 'Punishing Gray Raven Game'))
+            [void]$candidates.Add((Join-Path $d1.FullName 'Punishing Gray Raven\Punishing Gray Raven Game'))
+            [void]$candidates.Add($d1.FullName)
+            foreach ($d2 in (Get-ChildItem -LiteralPath $d1.FullName -Directory -ErrorAction SilentlyContinue)) {
+                [void]$candidates.Add((Join-Path $d2.FullName 'Punishing Gray Raven Game'))
+                [void]$candidates.Add($d2.FullName)
+            }
+        }
+    }
 
     foreach ($c in $candidates) {
         if ($c -and (Test-Path -LiteralPath (Join-Path $c 'PGR.exe'))) {
@@ -545,6 +627,32 @@ function Build-Ui {
         </Setter.Value>
       </Setter>
     </Style>
+    <Style x:Key="OutlineButton" TargetType="Button">
+      <Setter Property="Foreground" Value="#C3CBD8"/>
+      <Setter Property="FontSize" Value="12.5"/>
+      <Setter Property="Height" Value="30"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border x:Name="bd" Background="#1E232C" BorderBrush="#2F3745" BorderThickness="1"
+                    CornerRadius="6" Padding="12,0">
+              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="bd" Property="Background" Value="#272E3A"/>
+                <Setter TargetName="bd" Property="BorderBrush" Value="#46536A"/>
+                <Setter Property="Foreground" Value="#EDF1F7"/>
+              </Trigger>
+              <Trigger Property="IsPressed" Value="True">
+                <Setter TargetName="bd" Property="Background" Value="#171B23"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
   </Window.Resources>
 
   <Grid Margin="28,24,28,20">
@@ -556,10 +664,18 @@ function Build-Ui {
     </Grid.RowDefinitions>
 
     <!-- 标题 -->
-    <StackPanel Grid.Row="0" Orientation="Horizontal">
-      <TextBlock Text="战双帕弥什" FontSize="19" FontWeight="Bold" Foreground="#F0F3F8"/>
-      <TextBlock Text="· 换服器" FontSize="19" Foreground="#6B7382" Margin="8,0,0,0"/>
-    </StackPanel>
+    <Grid Grid.Row="0">
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="*"/>
+        <ColumnDefinition Width="Auto"/>
+      </Grid.ColumnDefinitions>
+      <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+        <TextBlock Text="战双帕弥什" FontSize="19" FontWeight="Bold" Foreground="#F0F3F8"/>
+        <TextBlock Text="· 换服器" FontSize="19" Foreground="#6B7382" Margin="8,0,0,0"/>
+      </StackPanel>
+      <Button x:Name="BtnHelp" Grid.Column="1" Style="{StaticResource OutlineButton}"
+              Content="使用说明"/>
+    </Grid>
 
     <!-- 当前状态 -->
     <Border Grid.Row="1" Style="{StaticResource Card}" Margin="0,16,0,0" Padding="16,12">
@@ -751,6 +867,333 @@ function Invoke-ChannelCapture {
     }
 }
 
+function Get-PrerequisiteState {
+    $s = Get-Settings
+    $missing = @()
+    if (-not $s.GameDir) { $missing += 'game' }
+    if (-not $s.LauncherO) { $missing += 'official' }
+    if (-not $s.LauncherB) { $missing += 'bilibili' }
+    return [pscustomobject]@{
+        Settings   = $s
+        Missing    = $missing
+        HasGame    = [bool]$s.GameDir
+        HasOfficial = [bool]$s.LauncherO
+        HasBilibili = [bool]$s.LauncherB
+    }
+}
+
+function Save-DiscoveredPaths {
+    param([pscustomobject]$Settings, [switch]$Onboarded)
+    $obj = [ordered]@{
+        GameDir   = $Settings.GameDir
+        LauncherB = $Settings.LauncherB
+        LauncherO = $Settings.LauncherO
+        Onboarded = [bool]$Onboarded
+    }
+    $json = $obj | ConvertTo-Json
+    [System.IO.File]::WriteAllText($script:ConfigFile, $json, (New-Object System.Text.UTF8Encoding($false)))
+}
+
+function Open-Url {
+    param([string]$Url)
+    try { Start-Process $Url | Out-Null } catch { }
+}
+
+# ---------------------------------------------------------------------
+# 使用前准备（首次启动引导）
+# ---------------------------------------------------------------------
+
+function Build-Onboarding {
+    Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
+
+    $xaml = @'
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="战双帕弥什 · 换服器"
+        Width="720" SizeToContent="Height" MinHeight="420"
+        WindowStartupLocation="CenterScreen"
+        ResizeMode="NoResize"
+        Background="#0E1015"
+        FontFamily="Microsoft YaHei UI"
+        UseLayoutRounding="True">
+
+  <Window.Resources>
+    <Style x:Key="StepNum" TargetType="Border">
+      <Setter Property="Width" Value="22"/>
+      <Setter Property="Height" Value="22"/>
+      <Setter Property="CornerRadius" Value="11"/>
+      <Setter Property="Background" Value="#243044"/>
+      <Setter Property="VerticalAlignment" Value="Top"/>
+    </Style>
+    <Style x:Key="SecondaryButton" TargetType="Button">
+      <Setter Property="Foreground" Value="#C3CBD8"/>
+      <Setter Property="FontSize" Value="12.5"/>
+      <Setter Property="Height" Value="34"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border x:Name="bd" Background="#1E232C" BorderBrush="#2F3745" BorderThickness="1"
+                    CornerRadius="6" Padding="14,0">
+              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="bd" Property="Background" Value="#272E3A"/>
+                <Setter TargetName="bd" Property="BorderBrush" Value="#46536A"/>
+                <Setter Property="Foreground" Value="#EDF1F7"/>
+              </Trigger>
+              <Trigger Property="IsPressed" Value="True">
+                <Setter TargetName="bd" Property="Background" Value="#171B23"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style x:Key="PrimaryButton" TargetType="Button">
+      <Setter Property="Foreground" Value="White"/>
+      <Setter Property="FontSize" Value="14"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="Height" Value="34"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border x:Name="bd" Background="#4C8DFF" CornerRadius="6" Padding="22,0">
+              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="bd" Property="Opacity" Value="0.86"/>
+              </Trigger>
+              <Trigger Property="IsPressed" Value="True">
+                <Setter TargetName="bd" Property="Opacity" Value="0.7"/>
+              </Trigger>
+              <Trigger Property="IsEnabled" Value="False">
+                <Setter TargetName="bd" Property="Opacity" Value="0.35"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+  </Window.Resources>
+
+  <Grid Margin="28,22,28,20">
+    <Grid.RowDefinitions>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="Auto"/>
+    </Grid.RowDefinitions>
+
+    <!-- 标题 -->
+    <StackPanel Grid.Row="0">
+      <TextBlock Text="使用前准备" FontSize="20" FontWeight="Bold" Foreground="#F0F3F8"/>
+      <TextBlock Text="确认下面三件事，之后一键换服" FontSize="12.5" Foreground="#6B7382" Margin="0,6,0,0"/>
+    </StackPanel>
+
+    <!-- 三步说明 -->
+    <Border Grid.Row="1" Background="#171A21" CornerRadius="10" Padding="18" Margin="0,16,0,0">
+      <StackPanel>
+
+        <Grid>
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="Auto"/>
+            <ColumnDefinition Width="*"/>
+          </Grid.ColumnDefinitions>
+          <Border Grid.Column="0" Style="{StaticResource StepNum}">
+            <TextBlock Text="1" FontSize="12" Foreground="#9FB6D8" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+          </Border>
+          <StackPanel Grid.Column="1" Margin="12,0,0,0">
+            <TextBlock Text="磁盘上至少有一份游戏本体" FontSize="14" Foreground="#DDE3ED"/>
+            <TextBlock Text="两个服共用同一份游戏数据，装过任意一个服即可。若一份都没有，请先装下面任一启动器并下载游戏。"
+                       FontSize="12.5" Foreground="#7C8494" TextWrapping="Wrap" Margin="0,5,0,0"/>
+          </StackPanel>
+        </Grid>
+
+        <Grid Margin="0,16,0,0">
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="Auto"/>
+            <ColumnDefinition Width="*"/>
+          </Grid.ColumnDefinitions>
+          <Border Grid.Column="0" Style="{StaticResource StepNum}">
+            <TextBlock Text="2" FontSize="12" Foreground="#9FB6D8" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+          </Border>
+          <StackPanel Grid.Column="1" Margin="12,0,0,0">
+            <TextBlock Text="两个启动器都要装好" FontSize="14" Foreground="#DDE3ED"/>
+            <TextBlock Text="官服与 B 服的登录分别在各自启动器里完成，缺一个就无法切换到那一服。"
+                       FontSize="12.5" Foreground="#7C8494" TextWrapping="Wrap" Margin="0,5,0,0"/>
+            <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
+              <Button x:Name="BtnDownloadO" Style="{StaticResource SecondaryButton}" Content="下载官服启动器"/>
+              <Button x:Name="BtnDownloadB" Style="{StaticResource SecondaryButton}" Content="下载 B 服启动器" Margin="10,0,0,0"/>
+            </StackPanel>
+          </StackPanel>
+        </Grid>
+
+        <Grid Margin="0,16,0,0">
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="Auto"/>
+            <ColumnDefinition Width="*"/>
+          </Grid.ColumnDefinitions>
+          <Border Grid.Column="0" Style="{StaticResource StepNum}">
+            <TextBlock Text="3" FontSize="12" Foreground="#9FB6D8" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+          </Border>
+          <StackPanel Grid.Column="1" Margin="12,0,0,0">
+            <TextBlock Text="工具会自动找到它们" FontSize="14" Foreground="#DDE3ED"/>
+            <TextBlock Text="扫描结果显示在下面。装完启动器或挪动过游戏目录后，点「重新扫描」。"
+                       FontSize="12.5" Foreground="#7C8494" TextWrapping="Wrap" Margin="0,5,0,0"/>
+          </StackPanel>
+        </Grid>
+
+      </StackPanel>
+    </Border>
+
+    <!-- 扫描结果 -->
+    <Border Grid.Row="2" Background="#171A21" CornerRadius="10" Padding="18,14" Margin="0,12,0,0">
+      <StackPanel>
+        <Grid>
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="Auto"/>
+            <ColumnDefinition Width="96"/>
+            <ColumnDefinition Width="*"/>
+          </Grid.ColumnDefinitions>
+          <Ellipse x:Name="DotGame" Grid.Column="0" Width="8" Height="8" Fill="#555C6B" VerticalAlignment="Center"/>
+          <TextBlock Grid.Column="1" Text="游戏数据" FontSize="12.5" Foreground="#9AA2B1" Margin="10,0,0,0" VerticalAlignment="Center"/>
+          <TextBlock x:Name="TxtGamePath" Grid.Column="2" Text="扫描中…" FontSize="12" Foreground="#6B7382"
+                     TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+        </Grid>
+        <Grid Margin="0,9,0,0">
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="Auto"/>
+            <ColumnDefinition Width="96"/>
+            <ColumnDefinition Width="*"/>
+          </Grid.ColumnDefinitions>
+          <Ellipse x:Name="DotO" Grid.Column="0" Width="8" Height="8" Fill="#555C6B" VerticalAlignment="Center"/>
+          <TextBlock Grid.Column="1" Text="官服启动器" FontSize="12.5" Foreground="#9AA2B1" Margin="10,0,0,0" VerticalAlignment="Center"/>
+          <TextBlock x:Name="TxtOPath" Grid.Column="2" Text="扫描中…" FontSize="12" Foreground="#6B7382"
+                     TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+        </Grid>
+        <Grid Margin="0,9,0,0">
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="Auto"/>
+            <ColumnDefinition Width="96"/>
+            <ColumnDefinition Width="*"/>
+          </Grid.ColumnDefinitions>
+          <Ellipse x:Name="DotB" Grid.Column="0" Width="8" Height="8" Fill="#555C6B" VerticalAlignment="Center"/>
+          <TextBlock Grid.Column="1" Text="B 服启动器" FontSize="12.5" Foreground="#9AA2B1" Margin="10,0,0,0" VerticalAlignment="Center"/>
+          <TextBlock x:Name="TxtBPath" Grid.Column="2" Text="扫描中…" FontSize="12" Foreground="#6B7382"
+                     TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+        </Grid>
+      </StackPanel>
+    </Border>
+
+    <!-- 底部按钮 -->
+    <Grid Grid.Row="3" Margin="0,16,0,0">
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="*"/>
+        <ColumnDefinition Width="Auto"/>
+      </Grid.ColumnDefinitions>
+      <TextBlock x:Name="TxtHint" Grid.Column="0" Text="" FontSize="12" Foreground="#6B7382"
+                 VerticalAlignment="Center" TextWrapping="Wrap"/>
+      <StackPanel Grid.Column="1" Orientation="Horizontal">
+        <Button x:Name="BtnRescan" Style="{StaticResource SecondaryButton}" Content="重新扫描"/>
+        <Button x:Name="BtnStart" Style="{StaticResource PrimaryButton}" Content="开始使用" Margin="10,0,0,0"/>
+      </StackPanel>
+    </Grid>
+  </Grid>
+</Window>
+'@
+
+    $reader = New-Object System.Xml.XmlNodeReader ([xml]$xaml)
+    return [System.Windows.Markup.XamlReader]::Load($reader)
+}
+
+function Show-Onboarding {
+    $w = Build-Onboarding
+    try { if (Test-Path -LiteralPath $script:IconFile) { $w.Icon = New-Object System.Windows.Media.Imaging.BitmapImage ([Uri]$script:IconFile) } } catch { }
+
+    $el = @{}
+    foreach ($n in @('DotGame', 'TxtGamePath', 'DotO', 'TxtOPath', 'DotB', 'TxtBPath',
+                     'BtnRescan', 'BtnStart', 'BtnDownloadO', 'BtnDownloadB', 'TxtHint')) {
+        $el[$n] = $w.FindName($n)
+    }
+
+    $okBrush = New-Object System.Windows.Media.SolidColorBrush ([System.Windows.Media.ColorConverter]::ConvertFromString('#3FBF7F'))
+    $badBrush = New-Object System.Windows.Media.SolidColorBrush ([System.Windows.Media.ColorConverter]::ConvertFromString('#8A5A5A'))
+
+    $refresh = {
+        $state = Get-PrerequisiteState
+        $s = $state.Settings
+
+        if ($s.GameDir) {
+            $el['DotGame'].Fill = $okBrush
+            $el['TxtGamePath'].Text = $s.GameDir
+            $el['TxtGamePath'].Foreground = New-Object System.Windows.Media.SolidColorBrush ([System.Windows.Media.ColorConverter]::ConvertFromString('#B9C2D0'))
+        }
+        else {
+            $el['DotGame'].Fill = $badBrush
+            $el['TxtGamePath'].Text = '未找到 · 请先装任一启动器并下载游戏'
+            $el['TxtGamePath'].Foreground = New-Object System.Windows.Media.SolidColorBrush ([System.Windows.Media.ColorConverter]::ConvertFromString('#C98A8A'))
+        }
+
+        foreach ($pair in @(@('official', 'DotO', 'TxtOPath'), @('bilibili', 'DotB', 'TxtBPath'))) {
+            $ch = $pair[0]
+            $path = if ($ch -eq 'official') { $s.LauncherO } else { $s.LauncherB }
+            if ($path) {
+                $el[$pair[1]].Fill = $okBrush
+                $el[$pair[2]].Text = $path
+                $el[$pair[2]].Foreground = New-Object System.Windows.Media.SolidColorBrush ([System.Windows.Media.ColorConverter]::ConvertFromString('#B9C2D0'))
+            }
+            else {
+                $el[$pair[1]].Fill = $badBrush
+                $el[$pair[2]].Text = '未找到 · 可点上方按钮下载后重新扫描'
+                $el[$pair[2]].Foreground = New-Object System.Windows.Media.SolidColorBrush ([System.Windows.Media.ColorConverter]::ConvertFromString('#C98A8A'))
+            }
+        }
+
+        if ($state.HasGame) {
+            $el['BtnStart'].IsEnabled = $true
+            if ($state.HasOfficial -and $state.HasBilibili) {
+                $el['TxtHint'].Text = '三项都已就绪。'
+            }
+            else {
+                $el['TxtHint'].Text = '游戏数据已找到；缺启动器的那个服暂时无法切换。'
+            }
+        }
+        else {
+            $el['BtnStart'].IsEnabled = $false
+            $el['TxtHint'].Text = '还没找到游戏数据，需要先下载安装游戏。'
+        }
+    }
+
+    $el['BtnRescan'].Add_Click({ param($btn, $evt) & $refresh })
+    $el['BtnDownloadO'].Add_Click({ param($btn, $evt) Open-Url $script:DownloadUrls['official'] })
+    $el['BtnDownloadB'].Add_Click({ param($btn, $evt) Open-Url $script:DownloadUrls['bilibili'] })
+
+    $script:OnboardingAccepted = $false
+    $el['BtnStart'].Add_Click({
+            param($btn, $evt)
+            $state = Get-PrerequisiteState
+            Save-DiscoveredPaths -Settings $state.Settings -Onboarded
+            $script:OnboardingAccepted = $true
+            $w.Close()
+        })
+
+    $w.Add_ContentRendered({ & $refresh })
+    [void]$w.ShowDialog()
+    return $script:OnboardingAccepted
+}
+
+function Test-NeedOnboarding {
+    $cfg = Read-ConfigFile
+    $state = Get-PrerequisiteState
+    if (-not $state.HasGame) { return $true }
+    if (-not ($cfg -and $cfg.Onboarded)) { return $true }
+    return $false
+}
+
 function Start-Ui {
     param([switch]$NoShow)
 
@@ -760,7 +1203,7 @@ function Start-Ui {
     foreach ($n in @('DotCurrent', 'TxtCurrent', 'TxtVersion',
                      'TxtStateOfficial', 'TxtStateBilibili',
                      'BtnOfficial', 'BtnBilibili',
-                     'BtnRecapOfficial', 'BtnRecapBilibili', 'TxtStatus')) {
+                     'BtnRecapOfficial', 'BtnRecapBilibili', 'BtnHelp', 'TxtStatus')) {
         $script:Ui[$n] = $window.FindName($n)
     }
 
@@ -774,12 +1217,33 @@ function Start-Ui {
     $script:Ui['BtnBilibili'].Add_Click({ param($btn, $evt) Invoke-ChannelSwitch -Channel $btn.Tag })
     $script:Ui['BtnRecapOfficial'].Add_Click({ param($btn, $evt) Invoke-ChannelCapture -Channel $btn.Tag })
     $script:Ui['BtnRecapBilibili'].Add_Click({ param($btn, $evt) Invoke-ChannelCapture -Channel $btn.Tag })
+    $script:Ui['BtnHelp'].Add_Click({ param($btn, $evt) [void](Show-Onboarding) })
+
+    try {
+        if (Test-Path -LiteralPath $script:IconFile) {
+            $bmp = New-Object System.Windows.Media.Imaging.BitmapImage
+            $bmp.BeginInit()
+            $bmp.UriSource = New-Object System.Uri($script:IconFile)
+            $bmp.CacheOption = [System.Windows.Media.Imaging.BitmapCacheOption]::OnLoad
+            $bmp.EndInit()
+            $window.Icon = $bmp
+        }
+    }
+    catch { }
 
     # 首帧即终态，避免「检测中…」闪一下
     Update-UiView
     $window.Add_ContentRendered({ Update-UiView })
 
     if ($NoShow) { return $window }
+
+    $script:MainWindow = $window
+    if ($AutoCloseMs -gt 0) {
+        $timer = New-Object System.Windows.Threading.DispatcherTimer
+        $timer.Interval = [TimeSpan]::FromMilliseconds($AutoCloseMs)
+        $timer.Add_Tick({ param($t, $e) $t.Stop(); $script:MainWindow.Close() })
+        $timer.Start()
+    }
 
     $null = $window.ShowDialog()
 }
@@ -789,16 +1253,30 @@ function Start-Ui {
 
 function Invoke-SelfTest {
     $s = Get-Settings
-    [pscustomobject]@{
-        Root          = $script:Root
-        GameDir       = $s.GameDir
-        LauncherB     = $s.LauncherB
-        LauncherO     = $s.LauncherO
-        CurrentChannel = (Get-CurrentChannel -GameDir $s.GameDir)
-        GameVersion   = (Get-GameVersion -GameDir $s.GameDir)
-        OfficialReady = (Test-ProfileReady -Channel 'official')
-        BilibiliReady = (Test-ProfileReady -Channel 'bilibili')
-    } | Format-List | Out-String
+    $cfg = Read-ConfigFile
+    $lines = @(
+        "Root           : $($script:Root)"
+        "GameDir        : $($s.GameDir)"
+        "LauncherB      : $($s.LauncherB)"
+        "LauncherO      : $($s.LauncherO)"
+        "CurrentChannel : $(Get-CurrentChannel -GameDir $s.GameDir)"
+        "GameVersion    : $(Get-GameVersion -GameDir $s.GameDir)"
+        "OfficialReady  : $(Test-ProfileReady -Channel 'official')"
+        "BilibiliReady  : $(Test-ProfileReady -Channel 'bilibili')"
+        "Onboarded      : $([bool]($cfg -and $cfg.Onboarded))"
+        "NeedOnboarding : $(Test-NeedOnboarding)"
+        "IconExists     : $(Test-Path -LiteralPath $script:IconFile)"
+    )
+    # 无控制台窗口的 exe 也要能读结果，落一份文件
+    try {
+        [System.IO.File]::WriteAllLines(
+            (Join-Path $script:Root 'selftest.txt'),
+            $lines,
+            (New-Object System.Text.UTF8Encoding($false))
+        )
+    }
+    catch { }
+    return ($lines -join [Environment]::NewLine)
 }
 
 # =====================================================================
@@ -808,19 +1286,30 @@ function Invoke-SelfTest {
 Add-Type -AssemblyName System.Windows.Forms
 
 if ($SelfTest) {
-    Invoke-SelfTest
-    exit 0
+    Invoke-SelfTest | Out-Null
+    Stop-App
 }
 
 if ($SmokeTest) {
-    # 不弹窗：建界面 + 绑事件 + 刷一次视图，验证接线无误
+    # 不弹窗：建两个界面 + 绑事件 + 刷一次视图，验证接线无误
+    $lines = New-Object System.Collections.ArrayList
+    $ob = Build-Onboarding
+    [void]$lines.Add(('Onboarding OK: title="{0}" width={1}' -f $ob.Title, $ob.Width))
+
     $w = Start-Ui -NoShow
-    'SmokeTest OK: window="{0}" size={1}x{2}' -f $w.Title, $w.Width, $w.Height
-    '  当前状态: ' + $w.FindName('TxtCurrent').Text
-    '  官方服: ' + $w.FindName('TxtStateOfficial').Text
-    '  B 服   : ' + $w.FindName('TxtStateBilibili').Text
-    '  状态栏: ' + $w.FindName('TxtStatus').Text
-    exit 0
+    [void]$lines.Add(('Main OK: window="{0}" width={1}' -f $w.Title, $w.Width))
+    [void]$lines.Add('  当前状态: ' + $w.FindName('TxtCurrent').Text)
+    [void]$lines.Add('  官方服: ' + $w.FindName('TxtStateOfficial').Text)
+    [void]$lines.Add('  B 服   : ' + $w.FindName('TxtStateBilibili').Text)
+    [void]$lines.Add('  状态栏: ' + $w.FindName('TxtStatus').Text)
+    [void]$lines.Add('  说明按钮: ' + $w.FindName('BtnHelp').Content)
+    [void]$lines.Add('  窗口图标: ' + $(if ($w.Icon) { '已设置' } else { '未设置' }))
+
+    try {
+        [System.IO.File]::WriteAllLines((Join-Path $script:Root 'smoketest.txt'), $lines, (New-Object System.Text.UTF8Encoding($false)))
+    }
+    catch { }
+    Stop-App
 }
 
 if ($LoadOnly) {
@@ -828,6 +1317,11 @@ if ($LoadOnly) {
 }
 
 try {
+    # 首次启动 / 缺前置条件 → 先弹使用前准备
+    if (Test-NeedOnboarding) {
+        $accepted = Show-Onboarding
+        if (-not $accepted) { Stop-App }
+    }
     Start-Ui
 }
 catch {
@@ -839,4 +1333,8 @@ catch {
         'OK',
         'Error'
     )
+    Stop-App -Code 1
 }
+
+# 主界面关闭后同样要显式结束进程，否则 exe 会留下隐形进程
+Stop-App

@@ -35,9 +35,20 @@ Punishing Gray Raven Game\PGR_Data\Plugins\KRSDKRes\KRSDKConfig.json
 
 ## 怎么用
 
-### 首次：采集两套文件（一次性）
+### 分发形态
 
-1. 双击 `PGR Switcher.cmd`
+`dist\PGR-Switcher-1.0.0-portable.zip` 是给人下载的便携包，解压即用，不需要装 PowerShell 模块、不需要运行时。
+里面是 `PGR-Switcher.exe`（单文件，内嵌脚本）、`app.ico`、`使用说明.txt`。
+
+exe 是 `build\Build-Exe.ps1` 用 ps2exe 打出来的，可复现：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File build\Build-Exe.ps1
+```
+
+### 首次：准备 + 采集两套文件（一次性）
+
+1. 双击 `PGR-Switcher.exe`，先弹出「使用前准备」：确认磁盘上至少有一份游戏本体、装好两个启动器（窗口里有下载按钮），工具会自动扫描路径
 2. 当前在哪个服，就先点那个卡片下方的「重新采集」——当场采集，几秒
 3. 另一个服：点它的「重新采集」，工具会打开对应启动器，你**在启动器里点「修复游戏」**，然后就不用管了。工具会盯着文件变化，修复一完成自动采集并提示
 
@@ -45,7 +56,7 @@ Punishing Gray Raven Game\PGR_Data\Plugins\KRSDKRes\KRSDKConfig.json
 
 ### 日常：换服
 
-双击 `PGR Switcher.cmd` → 点「切到 B 服并启动」或「切到官方服并启动」。
+双击 `PGR-Switcher.exe` → 点「切到 B 服并启动」或「切到官方服并启动」。首次之后不再弹准备窗口，需要时点右上角「使用说明」再看。
 
 工具做的事：备份当前文件 → 覆盖目标渠道文件 → 逐个校验 SHA256 → 拉起对应启动器。
 
@@ -67,8 +78,11 @@ Punishing Gray Raven Game\PGR_Data\Plugins\KRSDKRes\KRSDKConfig.json
 
 | 路径 | 作用 |
 |---|---|
-| `PGR Switcher.cmd` | 双击入口 |
-| `PGRSwitcher.ps1` | 全部逻辑与界面（PowerShell 5.1 兼容） |
+| `PGR-Switcher.exe` | 双击入口（便携包里的单文件程序） |
+| PGRSwitcher.ps1 | 全部逻辑与界面（PowerShell 5.1 兼容）
+| uild\Build-Exe.ps1 | 打包脚本 |
+| pp.ico | 程序图标 |
+| 使用说明.txt | 给最终用户的快速上手 |
 | `profiles\<渠道>\` | 采集下来的渠道差异文件 |
 | `profiles\<渠道>.json` | 采集元数据（版本、时间、每文件哈希） |
 | `_backup\<时间戳>\` | 切换前的原文件备份 |

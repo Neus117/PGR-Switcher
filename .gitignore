@@ -4,11 +4,17 @@ profiles/
 # 切换前的备份
 _backup/
 
-# 运行时日志
+# 运行时产物
 switcher.log
+config.json
+selftest.txt
+smoketest.txt
+exit_marker.txt
+
+# 构建产物
+dist/
+PGR-Switcher.exe
+*.zip
 
 # 开发期截图
 _probe/shots/
-
-# 本机路径覆盖（可选文件，可能含个人路径）
-# config.json
