@@ -543,6 +543,25 @@ function ConvertTo-Brush {
     return (New-Object System.Windows.Media.SolidColorBrush ([System.Windows.Media.ColorConverter]::ConvertFromString($Hex)))
 }
 
+# 读 .ico 必须显式挑最大的那一帧。
+# 用 BitmapImage 直接加载 .ico 只会拿到第一帧（通常是 16x16），
+# 任务栏按 100%~200% DPI 需要 24~48px，被放大的 16px 图看起来就又小又糊。
+function Get-IconSource {
+    param([string]$Path)
+    if (-not $Path -or -not (Test-Path -LiteralPath $Path)) { return $null }
+    try {
+        $dec = New-Object System.Windows.Media.Imaging.IconBitmapDecoder(
+            (New-Object System.Uri($Path)),
+            [System.Windows.Media.Imaging.BitmapCreateOptions]::None,
+            [System.Windows.Media.Imaging.BitmapCacheOption]::OnLoad
+        )
+        $frames = @($dec.Frames)
+        if ($frames.Count -eq 0) { return $null }
+        return ($frames | Sort-Object { $_.PixelWidth } -Descending | Select-Object -First 1)
+    }
+    catch { return $null }
+}
+
 function Build-Ui {
     Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
 
@@ -661,6 +680,7 @@ function Build-Ui {
       <RowDefinition Height="Auto"/>
       <RowDefinition Height="Auto"/>
       <RowDefinition Height="Auto"/>
+      <RowDefinition Height="Auto"/>
     </Grid.RowDefinitions>
 
     <!-- 标题 -->
@@ -677,8 +697,21 @@ function Build-Ui {
               Content="使用说明"/>
     </Grid>
 
+    <!-- 采集引导（默认隐藏，采集期间显示） -->
+    <Border x:Name="BannerHost" Grid.Row="1" Visibility="Collapsed"
+            Background="#18222F" BorderBrush="#2C4361" BorderThickness="1"
+            CornerRadius="8" Padding="14,12" Margin="0,14,0,0">
+      <StackPanel>
+        <TextBlock x:Name="BannerTitle" Text="" FontSize="13.5" FontWeight="SemiBold"
+                   Foreground="#CFE0F5" TextWrapping="Wrap"/>
+        <TextBlock x:Name="BannerDetail" Text="" FontSize="12" Foreground="#8FA6C0"
+                   TextWrapping="Wrap" Margin="0,5,0,0"
+                   LineHeight="17" LineStackingStrategy="BlockLineHeight"/>
+      </StackPanel>
+    </Border>
+
     <!-- 当前状态 -->
-    <Border Grid.Row="1" Style="{StaticResource Card}" Margin="0,16,0,0" Padding="16,12">
+    <Border Grid.Row="2" Style="{StaticResource Card}" Margin="0,14,0,0" Padding="16,12">
       <StackPanel Orientation="Horizontal">
         <Ellipse x:Name="DotCurrent" Width="9" Height="9" Fill="#4C8DFF" VerticalAlignment="Center"/>
         <TextBlock x:Name="TxtCurrent" Text="正在检测…" FontSize="14" Foreground="#C8CFDB"
@@ -689,7 +722,7 @@ function Build-Ui {
     </Border>
 
     <!-- 两张渠道卡 -->
-    <Grid Grid.Row="2" Margin="0,14,0,0">
+    <Grid Grid.Row="3" Margin="0,14,0,0">
       <Grid.ColumnDefinitions>
         <ColumnDefinition Width="*"/>
         <ColumnDefinition Width="14"/>
@@ -720,7 +753,7 @@ function Build-Ui {
     </Grid>
 
     <!-- 状态栏 -->
-    <TextBlock Grid.Row="3" x:Name="TxtStatus" Text="就绪"
+    <TextBlock Grid.Row="4" x:Name="TxtStatus" Text="就绪"
                FontSize="12" Foreground="#6B7382" Margin="0,16,0,0"
                TextWrapping="Wrap"
                LineHeight="18" LineStackingStrategy="BlockLineHeight"/>
@@ -742,6 +775,27 @@ function Set-UiStatus {
     if ($null -eq $script:Ui) { return }
     $script:Ui['TxtStatus'].Text = $Text
     [System.Windows.Forms.Application]::DoEvents()
+}
+
+function Show-Notice {
+    param([string]$Title, [string]$Detail)
+    if ($null -eq $script:Ui) { return }
+    try {
+        $script:Ui['BannerTitle'].Text = $Title
+        $script:Ui['BannerDetail'].Text = $Detail
+        $script:Ui['BannerHost'].Visibility = [System.Windows.Visibility]::Visible
+        [System.Windows.Forms.Application]::DoEvents()
+    }
+    catch { }
+}
+
+function Hide-Notice {
+    if ($null -eq $script:Ui) { return }
+    try {
+        $script:Ui['BannerHost'].Visibility = [System.Windows.Visibility]::Collapsed
+        [System.Windows.Forms.Application]::DoEvents()
+    }
+    catch { }
 }
 
 function Set-UiBusy {
@@ -835,33 +889,42 @@ function Invoke-ChannelCapture {
         $cur = Get-CurrentChannel -GameDir $s.GameDir
         if ($cur -ne $Channel) {
             $label = $script:Channels[$Channel].Label
-            $msg = "采集 $label 需要先把游戏切到 $label。`n`n" +
-                   "工具会打开 $label 的启动器，请在启动器里点「修复游戏」。`n" +
-                   '修复完成后工具会自动采集，不需要回来点任何按钮。'
-            [void][System.Windows.MessageBox]::Show($msg, '开始采集', 'OK', 'Information')
+            $exe = $null
+            if ($Channel -eq 'bilibili') { $exe = $s.LauncherB } else { $exe = $s.LauncherO }
+            if (-not $exe -or -not (Test-Path -LiteralPath $exe)) {
+                throw ('没有找到 {0} 的启动器，无法采集。请先安装并点「重新扫描」。' -f $label)
+            }
 
-            Set-UiStatus "正在启动 $label 启动器…"
+            # 常驻横幅：启动器窗口大概率会盖住主界面，所以这里把话说全
+            Show-Notice "下一步：在 $label启动器里点「修复游戏」" `
+                ("工具已经打开 $label启动器。请在那个窗口里点「修复游戏」，等它跑完。" +
+                "运行期间不要关闭启动器；修复完成后本工具会自动采集，不需要回到这里点任何按钮。" +
+                "如果启动器被挡住了，从任务栏点它即可。")
+            Set-UiStatus "已打开 $label启动器，等你在里面点「修复游戏」…"
+
             $null = Start-ChannelLauncher -Channel $Channel -Settings $s
-            Set-UiStatus '等待修复完成…（请勿关闭启动器）'
 
             $meta = Wait-RepairThenCapture -GameDir $s.GameDir -Channel $Channel -OnProgress {
                 param($t)
                 Set-UiStatus $t
             }
+            Hide-Notice
+            Set-UiStatus ('采集完成：{0} 个文件，版本 v{1}' -f $meta.Files.Count, $meta.GameVersion)
         }
         else {
             Set-UiStatus '当前就是该渠道，正在采集…'
             $meta = Invoke-Capture -GameDir $s.GameDir -Channel $Channel
+            Set-UiStatus ('采集完成：{0} 个文件，版本 v{1}' -f $meta.Files.Count, $meta.GameVersion)
         }
-
-        Set-UiStatus ('采集完成：{0} 个文件，版本 v{1}' -f $meta.Files.Count, $meta.GameVersion)
     }
     catch {
+        Hide-Notice
         Write-Log ('采集失败: ' + $_.Exception.Message) 'ERROR'
         Set-UiStatus $_.Exception.Message
         Show-ErrorBox $_.Exception.Message
     }
     finally {
+        Hide-Notice
         Set-UiBusy $false
         try { Update-UiView } catch { }
     }
@@ -1112,7 +1175,8 @@ function Build-Onboarding {
 
 function Show-Onboarding {
     $w = Build-Onboarding
-    try { if (Test-Path -LiteralPath $script:IconFile) { $w.Icon = New-Object System.Windows.Media.Imaging.BitmapImage ([Uri]$script:IconFile) } } catch { }
+    $ico = Get-IconSource $script:IconFile
+    if ($ico) { $w.Icon = $ico }
 
     $el = @{}
     foreach ($n in @('DotGame', 'TxtGamePath', 'DotO', 'TxtOPath', 'DotB', 'TxtBPath',
@@ -1203,7 +1267,8 @@ function Start-Ui {
     foreach ($n in @('DotCurrent', 'TxtCurrent', 'TxtVersion',
                      'TxtStateOfficial', 'TxtStateBilibili',
                      'BtnOfficial', 'BtnBilibili',
-                     'BtnRecapOfficial', 'BtnRecapBilibili', 'BtnHelp', 'TxtStatus')) {
+                     'BtnRecapOfficial', 'BtnRecapBilibili', 'BtnHelp',
+                     'BannerHost', 'BannerTitle', 'BannerDetail', 'TxtStatus')) {
         $script:Ui[$n] = $window.FindName($n)
     }
 
@@ -1220,14 +1285,9 @@ function Start-Ui {
     $script:Ui['BtnHelp'].Add_Click({ param($btn, $evt) [void](Show-Onboarding) })
 
     try {
-        if (Test-Path -LiteralPath $script:IconFile) {
-            $bmp = New-Object System.Windows.Media.Imaging.BitmapImage
-            $bmp.BeginInit()
-            $bmp.UriSource = New-Object System.Uri($script:IconFile)
-            $bmp.CacheOption = [System.Windows.Media.Imaging.BitmapCacheOption]::OnLoad
-            $bmp.EndInit()
-            $window.Icon = $bmp
-        }
+        # 取 ICO 里最大的一帧，任务栏/标题栏才不会用 16px 放大
+        $ico = Get-IconSource $script:IconFile
+        if ($ico) { $window.Icon = $ico }
     }
     catch { }
 
@@ -1304,6 +1364,11 @@ if ($SmokeTest) {
     [void]$lines.Add('  状态栏: ' + $w.FindName('TxtStatus').Text)
     [void]$lines.Add('  说明按钮: ' + $w.FindName('BtnHelp').Content)
     [void]$lines.Add('  窗口图标: ' + $(if ($w.Icon) { '已设置' } else { '未设置' }))
+    if ($w.Icon) {
+        $fr = $w.Icon
+        [void]$lines.Add('  图标尺寸: ' + $fr.PixelWidth + 'x' + $fr.PixelHeight)
+    }
+    [void]$lines.Add('  引导横幅: ' + $w.FindName('BannerHost').Visibility.ToString())
 
     try {
         [System.IO.File]::WriteAllLines((Join-Path $script:Root 'smoketest.txt'), $lines, (New-Object System.Text.UTF8Encoding($false)))
