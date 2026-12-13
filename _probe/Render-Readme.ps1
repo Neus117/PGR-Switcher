@@ -1,8 +1,9 @@
 ﻿# 离屏渲染 README 用的界面截图（两服都已就绪的状态），不弹窗
 $ErrorActionPreference = 'Stop'
+$repoRoot = Split-Path -Parent $PSScriptRoot
 Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase, System.Windows.Forms
 
-$tool = 'D:\Coding\MyGitHub\PGR-Switcher\PGRSwitcher.ps1'
+$tool = Join-Path $repoRoot 'PGRSwitcher.ps1'
 . $tool -LoadOnly
 
 $w0 = Build-Ui
@@ -35,7 +36,7 @@ $rtb.Render($wrap)
 
 $enc = New-Object System.Windows.Media.Imaging.PngBitmapEncoder
 $enc.Frames.Add([System.Windows.Media.Imaging.BitmapFrame]::Create($rtb))
-$out = 'D:\Coding\MyGitHub\PGR-Switcher\docs\images\界面.png'
+$out = Join-Path $repoRoot 'docs\images\界面.png'
 New-Item -ItemType Directory -Path (Split-Path -Parent $out) -Force | Out-Null
 $fs = [System.IO.File]::Open($out, [System.IO.FileMode]::Create)
 $enc.Save($fs)

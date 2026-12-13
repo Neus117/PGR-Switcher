@@ -1,7 +1,8 @@
 ﻿# 自包含回归门禁：不依赖"游戏当前在哪个服"，全部用真实采集到的档案搭沙箱
 # 覆盖：采集 / 双向切换 / 哈希校验 / 备份唯一性 / 版本守卫 / 篡改检测
 $ErrorActionPreference = 'Stop'
-$tool = 'D:\Coding\MyGitHub\PGR-Switcher\PGRSwitcher.ps1'
+$repoRoot = Split-Path -Parent $PSScriptRoot
+$tool = Join-Path $repoRoot 'PGRSwitcher.ps1'
 $realProfiles = Join-Path $env:LOCALAPPDATA 'PGRSwitcher\profiles'
 $iso = Join-Path $env:TEMP 'pgr_test_data'
 $sandboxRoot = Join-Path $env:TEMP 'pgr_switch_sandbox'

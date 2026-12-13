@@ -1,8 +1,9 @@
 ﻿# 离屏渲染主界面「采集中」状态（含引导横幅），不显示任何窗口
 $ErrorActionPreference = 'Stop'
+$repoRoot = Split-Path -Parent $PSScriptRoot
 Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase, System.Windows.Forms
 
-$tool = 'D:\Coding\MyGitHub\PGR-Switcher\PGRSwitcher.ps1'
+$tool = Join-Path $repoRoot 'PGRSwitcher.ps1'
 . $tool -LoadOnly
 
 $w0 = Build-Ui
@@ -39,7 +40,7 @@ $rtb.Render($wrap)
 
 $enc = New-Object System.Windows.Media.Imaging.PngBitmapEncoder
 $enc.Frames.Add([System.Windows.Media.Imaging.BitmapFrame]::Create($rtb))
-$out = 'D:\Coding\MyGitHub\PGR-Switcher\_probe\shots\ui_capturing.png'
+$out = Join-Path $PSScriptRoot 'shots\ui_capturing.png'
 New-Item -ItemType Directory -Path (Split-Path -Parent $out) -Force | Out-Null
 $fs = [System.IO.File]::Open($out, [System.IO.FileMode]::Create)
 $enc.Save($fs)
