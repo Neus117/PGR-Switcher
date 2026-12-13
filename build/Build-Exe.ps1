@@ -1,4 +1,4 @@
-﻿# 构建单文件 exe（用 Windows PowerShell 5.1 打包，保证在只有 5.1 的机器上也能跑）
+# 构建单文件 exe（用 Windows PowerShell 5.1 打包，保证在只有 5.1 的机器上也能跑）
 $ErrorActionPreference = 'Stop'
 
 $root    = Split-Path -Parent $PSScriptRoot
@@ -8,6 +8,18 @@ $icon    = Join-Path $root 'app.ico'
 
 if (-not (Test-Path $input)) { throw "missing input: $input" }
 if (-not (Test-Path $icon)) { throw "missing icon: $icon" }
+
+# 门禁：PowerShell 允许中文进变量名，"$label启动器" 会被当成一个变量而崩。
+# 中文字面量必须写成 ${label}启动器。
+$bad = Select-String -Path $input -Pattern '\$[A-Za-z_][A-Za-z0-9_]*[\u4e00-\u9fff]' -AllMatches
+if ($bad) {
+    $detail = ($bad | ForEach-Object {
+            foreach ($m in $_.Matches) { "  行 $($_.LineNumber): $($m.Value)" }
+        }) -join [Environment]::NewLine
+    throw ("发现「变量名后紧跟中文」的写法，运行时会报『检索不到变量』：`n$detail`n" +
+           "改用花括号：`${name}中文")
+}
+
 if (Test-Path $output) { Remove-Item $output -Force }
 
 # ps2exe：优先用已安装的模块

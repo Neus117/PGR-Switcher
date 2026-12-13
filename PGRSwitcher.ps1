@@ -837,7 +837,7 @@ function Update-UiView {
         $ready = Test-ProfileReady -Channel $ch
         $meta = Get-ProfileMeta -Channel $ch
         if (-not $ready) {
-            $txt = '尚未采集 · 需要先在启动器里修复一次'
+            $txt = '尚未采集 · 点下方「重新采集」开始'
         }
         elseif ($meta.GameVersion -and $ver -and $meta.GameVersion -ne $ver) {
             $txt = '采集于 v' + $meta.GameVersion + ' · 版本不符，请重新采集'
@@ -896,11 +896,11 @@ function Invoke-ChannelCapture {
             }
 
             # 常驻横幅：启动器窗口大概率会盖住主界面，所以这里把话说全
-            Show-Notice "下一步：在 $label启动器里点「修复游戏」" `
-                ("工具已经打开 $label启动器。请在那个窗口里点「修复游戏」，等它跑完。" +
+            Show-Notice "下一步：在 ${label}启动器里点「修复游戏」" `
+                ("工具已经打开 ${label}启动器。请在那个窗口里点「修复游戏」，等它跑完。" +
                 "运行期间不要关闭启动器；修复完成后本工具会自动采集，不需要回到这里点任何按钮。" +
                 "如果启动器被挡住了，从任务栏点它即可。")
-            Set-UiStatus "已打开 $label启动器，等你在里面点「修复游戏」…"
+            Set-UiStatus "已打开 ${label}启动器，等你在里面点「修复游戏」…"
 
             $null = Start-ChannelLauncher -Channel $Channel -Settings $s
 
@@ -1369,6 +1369,11 @@ if ($SmokeTest) {
         [void]$lines.Add('  图标尺寸: ' + $fr.PixelWidth + 'x' + $fr.PixelHeight)
     }
     [void]$lines.Add('  引导横幅: ' + $w.FindName('BannerHost').Visibility.ToString())
+    # 验证横幅显示/收起链路（不走真实采集，避免打开启动器）
+    Show-Notice '测试标题' '测试正文'
+    [void]$lines.Add('  横幅显示后: ' + $w.FindName('BannerHost').Visibility.ToString() + ' / ' + $w.FindName('BannerTitle').Text)
+    Hide-Notice
+    [void]$lines.Add('  横幅收起后: ' + $w.FindName('BannerHost').Visibility.ToString())
 
     try {
         [System.IO.File]::WriteAllLines((Join-Path $script:Root 'smoketest.txt'), $lines, (New-Object System.Text.UTF8Encoding($false)))

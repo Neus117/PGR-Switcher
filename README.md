@@ -83,7 +83,7 @@ powershell -ExecutionPolicy Bypass -File build\Build-Exe.ps1
 | uild\Build-Exe.ps1 | 打包脚本 |
 | pp.ico | 程序图标 |
 | 使用说明.txt | 给最终用户的快速上手 |
-| `profiles\<渠道>\` | 采集下来的渠道差异文件 |
+| `profiles\<渠道>\` | 采集下来的渠道差异文件（**存在程序旁边，换文件夹运行等于重新开始**） |
 | `profiles\<渠道>.json` | 采集元数据（版本、时间、每文件哈希） |
 | `_backup\<时间戳>\` | 切换前的原文件备份 |
 | `config.json` | 路径覆盖（一般不用改，工具会自动探测） |
