@@ -83,11 +83,11 @@ powershell -ExecutionPolicy Bypass -File build\Build-Exe.ps1
 | uild\Build-Exe.ps1 | 打包脚本 |
 | pp.ico | 程序图标 |
 | 使用说明.txt | 给最终用户的快速上手 |
-| `profiles\<渠道>\` | 采集下来的渠道差异文件（**存在程序旁边，换文件夹运行等于重新开始**） |
+| `%LOCALAPPDATA%\PGRSwitcher\profiles\<渠道>\` | 采集下来的渠道差异文件（按机器保存，换 exe 不丢） |
 | `profiles\<渠道>.json` | 采集元数据（版本、时间、每文件哈希） |
-| `_backup\<时间戳>\` | 切换前的原文件备份 |
-| `config.json` | 路径覆盖（一般不用改，工具会自动探测） |
-| `switcher.log` | 操作日志 |
+| `%LOCALAPPDATA%\PGRSwitcher\_backup\<时间戳>\` | 切换前的原文件备份，只保留最近 8 份 |
+| `%LOCALAPPDATA%\PGRSwitcher\config.json` | 探测到的路径与引导状态 |
+| `%LOCALAPPDATA%\PGRSwitcher\switcher.log` | 操作日志 |
 | `_probe\` | 开发期验证脚本（离屏渲染界面、沙箱切换测试） |
 
 ## 自动探测的路径
@@ -111,3 +111,17 @@ powershell -ExecutionPolicy Bypass -File build\Build-Exe.ps1
 - 采集清单默认 7 个文件（约 16 MB）。`KRSDKWebView` / `KRSDKWebViewOSR` 是完整的 Chromium 运行时（约 500 MB），两服同名同尺寸，判定为渠道无关，默认不采集。若某次换服后仍不对，可在代码里把 `-Full` 打开做完整采集
 - 换服后需要你自己在启动器里点「进入游戏」，工具不会替你点
 - B 服首次登录仍需在启动器里完成 B 站扫码
+
+## 数据放在哪里
+
+`profiles\`、`_backup\`、`config.json`、`switcher.log` 全部放在 **`%LOCALAPPDATA%\PGRSwitcher\`**，
+不放在程序目录。
+
+原因：这些数据描述的是「这台机器上装的那份游戏」，属于机器级状态；
+而 exe 是可以被替换、被挪动的程序资产。早期版本把两者放一起，
+导致换一个版本解压到新文件夹后档案"消失"，用户得再跑一遍「修复游戏」。
+
+升级兼容：如果程序目录里存在旧版的 `profiles\`，首次运行会自动搬到数据目录，
+确认搬迁完整后清理旧文件。
+
+调试时可用环境变量 `PGRSW_DATA` 覆盖数据目录（测试脚本就是这么隔离的）。

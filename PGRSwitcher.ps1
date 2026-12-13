@@ -63,11 +63,24 @@ function Resolve-AppRoot {
 }
 
 $script:Root        = Resolve-AppRoot
-$script:ProfileDir  = Join-Path $script:Root 'profiles'
-$script:BackupRoot  = Join-Path $script:Root '_backup'
-$script:ConfigFile  = Join-Path $script:Root 'config.json'
-$script:LogFile     = Join-Path $script:Root 'switcher.log'
 $script:IconFile    = Join-Path $script:Root 'app.ico'
+
+# 持久状态（档案 / 备份 / 配置 / 日志）是「这台机器上那份游戏」的属性，
+# 不是程序本身的属性，所以放用户数据目录，不能放程序旁边：
+# 否则换个版本解压到新文件夹，档案就"消失"了，用户得再跑一遍「修复游戏」。
+# 设置环境变量 PGRSW_DATA 可覆盖（测试用；也可用于把数据放到 U 盘）。
+function Resolve-DataRoot {
+    if ($env:PGRSW_DATA) { return $env:PGRSW_DATA }
+    if ($env:LOCALAPPDATA) { return (Join-Path $env:LOCALAPPDATA 'PGRSwitcher') }
+    # 极少数情况下没有 LOCALAPPDATA，退回程序目录
+    return $script:Root
+}
+
+$script:DataRoot    = Resolve-DataRoot
+$script:ProfileDir  = Join-Path $script:DataRoot 'profiles'
+$script:BackupRoot  = Join-Path $script:DataRoot '_backup'
+$script:ConfigFile  = Join-Path $script:DataRoot 'config.json'
+$script:LogFile     = Join-Path $script:DataRoot 'switcher.log'
 
 # 启动器下载页
 $script:DownloadUrls = [ordered]@{
@@ -128,10 +141,115 @@ function Stop-App {
 
 function Write-Log {    param([string]$Message, [string]$Level = 'INFO')
     try {
+        if (-not (Test-Path -LiteralPath $script:DataRoot)) {
+            New-Item -ItemType Directory -Path $script:DataRoot -Force | Out-Null
+        }
         $line = '{0} [{1}] {2}' -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $Level, $Message
         Add-Content -LiteralPath $script:LogFile -Value $line -Encoding UTF8
     }
     catch { }
+}
+
+# =====================================================================
+# 数据目录
+# =====================================================================
+
+function Initialize-DataDirs {
+    foreach ($d in @($script:DataRoot, $script:ProfileDir, $script:BackupRoot)) {
+        if ($d -and -not (Test-Path -LiteralPath $d)) {
+            New-Item -ItemType Directory -Path $d -Force | Out-Null
+        }
+    }
+}
+
+function Test-HasProfiles {
+    param([string]$Dir)
+    if (-not $Dir -or -not (Test-Path -LiteralPath $Dir)) { return $false }
+    $n = (Get-ChildItem -LiteralPath $Dir -File -ErrorAction SilentlyContinue | Measure-Object).Count
+    return ($n -gt 0)
+}
+
+# 旧版本把档案放在程序目录。升级后首次运行时把旧数据搬进数据目录，
+# 避免用户为了已经采集过的档案再跑一遍「修复游戏」。
+function Get-ProfileJsonCount {
+    param([string]$Dir)
+    if (-not $Dir -or -not (Test-Path -LiteralPath $Dir)) { return 0 }
+    return (Get-ChildItem -LiteralPath $Dir -Filter '*.json' -File -ErrorAction SilentlyContinue | Measure-Object).Count
+}
+
+# 删除程序目录里的旧版数据（仅在确认新位置已完整后调用）
+function Remove-LegacyData {
+    $targets = @(
+        (Join-Path $script:Root 'profiles'),
+        (Join-Path $script:Root '_backup'),
+        (Join-Path $script:Root 'config.json'),
+        (Join-Path $script:Root 'switcher.log'),
+        (Join-Path $script:Root 'selftest.txt'),
+        (Join-Path $script:Root 'smoketest.txt')
+    )
+    foreach ($t in $targets) {
+        if (Test-Path -LiteralPath $t) {
+            try { Remove-Item -LiteralPath $t -Recurse -Force } catch { }
+        }
+    }
+    Write-Log '已清理程序目录中的旧版数据'
+}
+
+# 旧版本把档案放在程序目录。升级后首次运行时把旧数据搬进数据目录，
+# 避免用户为了已经采集过的档案再跑一遍「修复游戏」。
+# 迁移后校验档案数量，确认完整才清理旧目录。
+function Invoke-MigrateLegacy {
+    $legacyProfiles = Join-Path $script:Root 'profiles'
+    if ($legacyProfiles -eq $script:ProfileDir) { return $false }
+
+    $legacyCount = Get-ProfileJsonCount $legacyProfiles
+    $legacyHas = Test-HasProfiles $legacyProfiles
+
+    # 情况一：新位置已有档案 —— 只清理旧残留
+    if (Test-HasProfiles $script:ProfileDir) {
+        if ($legacyHas -and (Get-ProfileJsonCount $script:ProfileDir) -ge $legacyCount) {
+            Remove-LegacyData
+        }
+        return $false
+    }
+
+    # 情况二：需要迁移
+    if (-not $legacyHas) { return $false }
+
+    Initialize-DataDirs
+    foreach ($item in (Get-ChildItem -LiteralPath $legacyProfiles -Force)) {
+        Copy-Item -LiteralPath $item.FullName -Destination $script:ProfileDir -Recurse -Force
+    }
+    $srcCfg = Join-Path $script:Root 'config.json'
+    if (Test-Path -LiteralPath $srcCfg) {
+        Copy-Item -LiteralPath $srcCfg -Destination (Join-Path $script:DataRoot 'config.json') -Force
+    }
+    $legacyBackup = Join-Path $script:Root '_backup'
+    if (Test-Path -LiteralPath $legacyBackup) {
+        foreach ($item in (Get-ChildItem -LiteralPath $legacyBackup -Force)) {
+            Copy-Item -LiteralPath $item.FullName -Destination $script:BackupRoot -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+    Write-Log ("已从程序目录迁移旧档案 -> " + $script:DataRoot)
+
+    if ((Get-ProfileJsonCount $script:ProfileDir) -ge $legacyCount) {
+        Remove-LegacyData
+        return $true
+    }
+    return $false
+}
+
+# 每次切换都会产生一份约 16MB 的备份，保留最近若干份即可
+function Remove-OldBackups {
+    param([int]$Keep = 8)
+    if (-not (Test-Path -LiteralPath $script:BackupRoot)) { return }
+    $dirs = @(Get-ChildItem -LiteralPath $script:BackupRoot -Directory -ErrorAction SilentlyContinue |
+            Sort-Object Name -Descending)
+    if ($dirs.Count -le $Keep) { return }
+    foreach ($d in ($dirs | Select-Object -Skip $Keep)) {
+        try { Remove-Item -LiteralPath $d.FullName -Recurse -Force }
+        catch { }
+    }
 }
 
 # =====================================================================
@@ -150,6 +268,7 @@ function Read-ConfigFile {
 
 function Save-ConfigFile {
     param($Config)
+    Initialize-DataDirs
     $json = $Config | ConvertTo-Json -Depth 6
     [System.IO.File]::WriteAllText($script:ConfigFile, $json, (New-Object System.Text.UTF8Encoding($false)))
 }
@@ -461,6 +580,7 @@ function Invoke-Switch {
         }
     }
     Write-Log ("切换完成 -> $Target 写入 $switched 个文件，备份 $backupDir")
+    Remove-OldBackups
     return $backupDir
 }
 
@@ -947,6 +1067,7 @@ function Get-PrerequisiteState {
 
 function Save-DiscoveredPaths {
     param([pscustomobject]$Settings, [switch]$Onboarded)
+    Initialize-DataDirs
     $obj = [ordered]@{
         GameDir   = $Settings.GameDir
         LauncherB = $Settings.LauncherB
@@ -1316,6 +1437,9 @@ function Invoke-SelfTest {
     $cfg = Read-ConfigFile
     $lines = @(
         "Root           : $($script:Root)"
+        "DataRoot       : $($script:DataRoot)"
+        "ProfileDir     : $($script:ProfileDir)"
+        "LegacyProfiles : $(Test-HasProfiles (Join-Path $script:Root 'profiles'))"
         "GameDir        : $($s.GameDir)"
         "LauncherB      : $($s.LauncherB)"
         "LauncherO      : $($s.LauncherO)"
@@ -1330,7 +1454,7 @@ function Invoke-SelfTest {
     # 无控制台窗口的 exe 也要能读结果，落一份文件
     try {
         [System.IO.File]::WriteAllLines(
-            (Join-Path $script:Root 'selftest.txt'),
+            (Join-Path $script:DataRoot 'selftest.txt'),
             $lines,
             (New-Object System.Text.UTF8Encoding($false))
         )
@@ -1344,6 +1468,10 @@ function Invoke-SelfTest {
 # =====================================================================
 
 Add-Type -AssemblyName System.Windows.Forms
+
+# 数据目录就绪 + 旧版本数据迁移（仅在数据目录还没有档案时执行）
+Initialize-DataDirs
+$null = Invoke-MigrateLegacy
 
 if ($SelfTest) {
     Invoke-SelfTest | Out-Null
@@ -1376,7 +1504,7 @@ if ($SmokeTest) {
     [void]$lines.Add('  横幅收起后: ' + $w.FindName('BannerHost').Visibility.ToString())
 
     try {
-        [System.IO.File]::WriteAllLines((Join-Path $script:Root 'smoketest.txt'), $lines, (New-Object System.Text.UTF8Encoding($false)))
+        [System.IO.File]::WriteAllLines((Join-Path $script:DataRoot 'smoketest.txt'), $lines, (New-Object System.Text.UTF8Encoding($false)))
     }
     catch { }
     Stop-App
