@@ -509,22 +509,36 @@ function Build-Ui {
         </Setter.Value>
       </Setter>
     </Style>
-    <Style x:Key="GhostButton" TargetType="Button">
-      <Setter Property="Foreground" Value="#A8B0BF"/>
-      <Setter Property="Background" Value="Transparent"/>
-      <Setter Property="BorderThickness" Value="0"/>
-      <Setter Property="FontSize" Value="13"/>
+    <Style x:Key="SecondaryButton" TargetType="Button">
+      <Setter Property="Foreground" Value="#C3CBD8"/>
+      <Setter Property="FontSize" Value="12.5"/>
+      <Setter Property="Height" Value="32"/>
       <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="HorizontalAlignment" Value="Left"/>
       <Setter Property="Template">
         <Setter.Value>
           <ControlTemplate TargetType="Button">
-            <Border x:Name="bd" Background="Transparent" CornerRadius="6" Padding="10,6">
-              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            <Border x:Name="bd" Background="#1E232C" BorderBrush="#2F3745" BorderThickness="1"
+                    CornerRadius="6" Padding="11,0">
+              <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <Path x:Name="ico" Width="12" Height="12" Stretch="Uniform"
+                      Fill="#8B95A6" VerticalAlignment="Center"
+                      Data="M17.65 6.35A7.958 7.958 0 0 0 12 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08A5.99 5.99 0 0 1 12 18c-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/>
+                <ContentPresenter Margin="6,0,0,0" VerticalAlignment="Center"/>
+              </StackPanel>
             </Border>
             <ControlTemplate.Triggers>
               <Trigger Property="IsMouseOver" Value="True">
-                <Setter TargetName="bd" Property="Background" Value="#20242D"/>
-                <Setter Property="Foreground" Value="#E6EAF2"/>
+                <Setter TargetName="bd" Property="Background" Value="#272E3A"/>
+                <Setter TargetName="bd" Property="BorderBrush" Value="#46536A"/>
+                <Setter TargetName="ico" Property="Fill" Value="#C8D2E2"/>
+                <Setter Property="Foreground" Value="#EDF1F7"/>
+              </Trigger>
+              <Trigger Property="IsPressed" Value="True">
+                <Setter TargetName="bd" Property="Background" Value="#171B23"/>
+              </Trigger>
+              <Trigger Property="IsEnabled" Value="False">
+                <Setter TargetName="bd" Property="Opacity" Value="0.4"/>
               </Trigger>
             </ControlTemplate.Triggers>
           </ControlTemplate>
@@ -572,8 +586,8 @@ function Build-Ui {
           <TextBlock x:Name="TxtStateOfficial" Text="检测中…" FontSize="12.5" Foreground="#6B7382" Margin="0,6,0,0"/>
           <Button x:Name="BtnOfficial" Style="{StaticResource PrimaryButton}" Background="#4C8DFF"
                   Content="切到官方服并启动" Margin="0,18,0,0"/>
-          <Button x:Name="BtnRecapOfficial" Style="{StaticResource GhostButton}"
-                  Content="重新采集官方服" HorizontalAlignment="Left" Margin="-10,8,0,0"/>
+          <Button x:Name="BtnRecapOfficial" Style="{StaticResource SecondaryButton}"
+                  Content="重新采集" Margin="0,10,0,0"/>
         </StackPanel>
       </Border>
 
@@ -583,8 +597,8 @@ function Build-Ui {
           <TextBlock x:Name="TxtStateBilibili" Text="检测中…" FontSize="12.5" Foreground="#6B7382" Margin="0,6,0,0"/>
           <Button x:Name="BtnBilibili" Style="{StaticResource PrimaryButton}" Background="#E8557F"
                   Content="切到 B 服并启动" Margin="0,18,0,0"/>
-          <Button x:Name="BtnRecapBilibili" Style="{StaticResource GhostButton}"
-                  Content="重新采集 B 服" HorizontalAlignment="Left" Margin="-10,8,0,0"/>
+          <Button x:Name="BtnRecapBilibili" Style="{StaticResource SecondaryButton}"
+                  Content="重新采集" Margin="0,10,0,0"/>
         </StackPanel>
       </Border>
     </Grid>
