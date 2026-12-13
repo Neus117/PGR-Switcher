@@ -1,0 +1,14 @@
+# 采集下来的渠道文件属于本机数据，不入库
+profiles/
+
+# 切换前的备份
+_backup/
+
+# 运行时日志
+switcher.log
+
+# 开发期截图
+_probe/shots/
+
+# 本机路径覆盖（可选文件，可能含个人路径）
+# config.json
