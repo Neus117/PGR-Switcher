@@ -397,17 +397,28 @@ function Find-GameDir {
     return $null
 }
 
+function Get-ConfigValue {
+    # 读配置字段时不要直接用 $cfg.X：手写 config.json 时可能只填了一两个字段，
+    # StrictMode 2.0 下访问不存在的属性会直接抛异常。
+    param($Config, [string]$Name)
+    if ($null -eq $Config) { return $null }
+    $prop = $Config.PSObject.Properties[$Name]
+    if ($prop) { return $prop.Value }
+    return $null
+}
+
 function Get-Settings {
     $cfg = Read-ConfigFile
     $gameDir = $null
-    if ($cfg -and $cfg.GameDir) { $gameDir = Find-GameDir -Hint $cfg.GameDir }
+    $gameHint = Get-ConfigValue -Config $cfg -Name 'GameDir'
+    if ($gameHint) { $gameDir = Find-GameDir -Hint $gameHint }
     if (-not $gameDir) { $gameDir = Find-GameDir }
 
     $bili = $null; $off = $null
-    if ($cfg) {
-        if ($cfg.LauncherB -and (Test-Path -LiteralPath $cfg.LauncherB)) { $bili = $cfg.LauncherB }
-        if ($cfg.LauncherO -and (Test-Path -LiteralPath $cfg.LauncherO)) { $off = $cfg.LauncherO }
-    }
+    $bHint = Get-ConfigValue -Config $cfg -Name 'LauncherB'
+    $oHint = Get-ConfigValue -Config $cfg -Name 'LauncherO'
+    if ($bHint -and (Test-Path -LiteralPath $bHint)) { $bili = $bHint }
+    if ($oHint -and (Test-Path -LiteralPath $oHint)) { $off = $oHint }
     if (-not $bili) { $bili = Find-BilibiliLauncher }
     if (-not $off) { $off = Find-MultiLauncher }
 
@@ -1403,7 +1414,7 @@ function Test-NeedOnboarding {
     $cfg = Read-ConfigFile
     $state = Get-PrerequisiteState
     if (-not $state.HasGame) { return $true }
-    if (-not ($cfg -and $cfg.Onboarded)) { return $true }
+    if (-not (Get-ConfigValue -Config $cfg -Name 'Onboarded')) { return $true }
     return $false
 }
 
@@ -1475,7 +1486,7 @@ function Invoke-SelfTest {
         "GameVersion    : $(Get-GameVersion -GameDir $s.GameDir)"
         "OfficialReady  : $(Test-ProfileReady -Channel 'official')"
         "BilibiliReady  : $(Test-ProfileReady -Channel 'bilibili')"
-        "Onboarded      : $([bool]($cfg -and $cfg.Onboarded))"
+        "Onboarded      : $([bool](Get-ConfigValue -Config $cfg -Name 'Onboarded'))"
         "NeedOnboarding : $(Test-NeedOnboarding)"
         "IconExists     : $(Test-Path -LiteralPath $script:IconFile)"
     )

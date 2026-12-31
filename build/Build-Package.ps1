@@ -4,7 +4,7 @@ $ErrorActionPreference = 'Stop'
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $dist     = Join-Path $repoRoot 'dist'
-$version  = '1.0.1'
+$version  = '1.0.2'
 $zipPath  = Join-Path $dist "PGR-Switcher-$version-portable.zip"
 
 # 1) 构建 exe（内部已含语法与变量名门禁）

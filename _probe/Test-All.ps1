@@ -125,6 +125,21 @@ $hit = Find-BilibiliLauncher -Roots @((Join-Path $scanRoot 'E')) -NoRegistry
 Assert-That '目录扫描能找到 B 服启动器' ($hit -eq (Join-Path $biliDir 'launcher.exe')) $hit
 Remove-Item -LiteralPath $scanRoot -Recurse -Force -ErrorAction SilentlyContinue
 
+"`n===== 9. 手写 config.json 只填部分字段 ====="
+$cfgPath = $script:ConfigFile
+$origCfg = $null
+if (Test-Path -LiteralPath $cfgPath) { $origCfg = [System.IO.File]::ReadAllText($cfgPath, [System.Text.Encoding]::UTF8) }
+[System.IO.File]::WriteAllText($cfgPath, '{}', (New-Object System.Text.UTF8Encoding($false)))
+$cfgOk = $false
+try { $st = Get-Settings; $cfgOk = $true } catch { $cfgOk = $false }
+Assert-That '空 config.json 不报错（缺字段容错）' $cfgOk
+if ($origCfg) {
+    [System.IO.File]::WriteAllText($cfgPath, $origCfg, (New-Object System.Text.UTF8Encoding($false)))
+}
+else {
+    Remove-Item -LiteralPath $cfgPath -Force -ErrorAction SilentlyContinue
+}
+
 "`n========== 汇总 =========="
 $fail = @($results | Where-Object { -not $_.Ok })
 "总用例: $($results.Count)  通过: $($results.Count - $fail.Count)  失败: $($fail.Count)"

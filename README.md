@@ -26,7 +26,7 @@
 
 ## 怎么用
 
-1. 下载 `PGR-Switcher-1.0.0-portable.zip`，解压到任意文件夹（不用安装）
+1. 从 [Releases](https://github.com/Neus117/PGR-Switcher/releases) 下载最新的 `PGR-Switcher-…-portable.zip`，解压到任意文件夹（不用安装）
 2. 双击 `PGR-Switcher.exe`
 3. 第一次会弹出「使用前准备」，确认下面三件事都在
 4. 按提示给两个服各采集一次，之后就是点按钮换服
@@ -38,6 +38,61 @@
 - 官服启动器、B 服启动器（两个都要装，各登录各的）
 
 缺哪个，工具的准备窗口里有下载按钮。装好后点「重新扫描」即可。
+
+---
+
+## 只有官服数据、想玩 B 服：B 服启动器里没有「修复游戏」怎么办
+
+第一次给 B 服采集时，工具会打开 B 服启动器，让你在里面点「修复游戏」。
+但 **B 服启动器刚装好时，它还找不到你的游戏**，菜单里没有「修复游戏」。
+这时在 B 服启动器里定位一次游戏目录就行：
+
+1. 确保 B 服启动器已经装好（工具的准备窗口里有下载按钮）
+2. 打开换服器，点 B 服卡片下方的「重新采集」。工具会打开 B 服启动器
+3. 在 B 服启动器里点右下角的三条杠菜单 →「**游戏设置**」
+4. 在「游戏信息」里点「**重新定位游戏**」，选择 **`PGR.exe` 所在的那个文件夹**
+   （通常是 `Punishing Gray Raven Game`，不是它的上一级）
+5. 定位完成后，启动器菜单里就会出现「**修复游戏**」。点它，等进度跑完
+6. 换服器会自动发现修复完成并采集，不用回工具点任何按钮
+
+![B 服启动器菜单：游戏设置](docs/images/启动器菜单.png)
+
+![游戏设置里点「重新定位游戏」](docs/images/重新定位游戏.png)
+
+> 同样的方法也适用于官服：只要启动器里找不到「修复游戏」，就用「重新定位游戏」把游戏目录指给它。
+
+---
+
+## 工具扫不到启动器或游戏路径怎么办
+
+工具会自动扫描常见位置。如果装在自定义目录、或者改名了，扫描可能找不到，这时手动填配置文件。
+
+配置文件位置：`%LOCALAPPDATA%\PGRSwitcher\config.json`
+（按 `Win+R`，粘贴 `%LOCALAPPDATA%\PGRSwitcher` 后回车，可以看到这个文件夹）
+
+如果文件不存在，新建一个 `config.json`，写入：
+
+```json
+{
+  "GameDir": "D:/Games/Punishing Gray Raven bilibili/Punishing Gray Raven Game",
+  "LauncherB": "D:/Games/Punishing Gray Raven bilibili/launcher.exe",
+  "LauncherO": "D:/Games/KuroGames Launcher/launcher.exe",
+  "Onboarded": true
+}
+```
+
+| 字段 | 指向 |
+|---|---|
+| `GameDir` | 游戏数据目录，必须是**含 `PGR.exe` 的那一层** |
+| `LauncherB` | B 服启动器的 `launcher.exe` 完整路径 |
+| `LauncherO` | 官服启动器的 `launcher.exe` 完整路径 |
+| `Onboarded` | 填 `true` 表示看过引导；不填会在下次启动时再弹一次「使用前准备」 |
+
+注意：
+
+- **只填扫不到的那一项就行**，其余留空或删掉会自动扫描
+- 路径用正斜杠 `/` 最省事；用反斜杠的话每层要写两个 `\\`（JSON 转义）
+- 改完保存，重开工具生效
 
 ---
 

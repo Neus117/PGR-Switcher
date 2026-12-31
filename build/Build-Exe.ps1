@@ -50,7 +50,7 @@ Invoke-PS2EXE -inputFile $input `
     -description 'Switch between official and bilibili servers for Punishing Gray Raven PC' `
     -product 'PGR Switcher' `
     -company 'Neus117' `
-    -version '1.0.1.0' `
+    -version '1.0.2.0' `
     -copyright 'MIT'
 
 if (-not (Test-Path $output)) { throw 'build produced no exe' }
