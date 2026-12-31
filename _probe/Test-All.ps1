@@ -140,6 +140,24 @@ else {
     Remove-Item -LiteralPath $cfgPath -Force -ErrorAction SilentlyContinue
 }
 
+"`n===== 10. 手填的 GameDir 不会被重扫覆盖 ====="
+$origCfg2 = $null
+if (Test-Path -LiteralPath $cfgPath) { $origCfg2 = [System.IO.File]::ReadAllText($cfgPath, [System.Text.Encoding]::UTF8) }
+$manualCfg = [ordered]@{ GameDir = $sand; Onboarded = $true } | ConvertTo-Json
+[System.IO.File]::WriteAllText($cfgPath, $manualCfg, (New-Object System.Text.UTF8Encoding($false)))
+$s10 = Get-Settings
+Assert-That '配置里的 GameDir 优先于自动扫描' ($s10.GameDir -eq $sand) $s10.GameDir
+$st10 = Get-PrerequisiteState
+Save-DiscoveredPaths -Settings $st10.Settings -Onboarded
+$saved10 = [System.IO.File]::ReadAllText($cfgPath, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
+Assert-That '保存后手填的 GameDir 未被覆盖' ($saved10.GameDir -eq $sand) $saved10.GameDir
+if ($origCfg2) {
+    [System.IO.File]::WriteAllText($cfgPath, $origCfg2, (New-Object System.Text.UTF8Encoding($false)))
+}
+else {
+    Remove-Item -LiteralPath $cfgPath -Force -ErrorAction SilentlyContinue
+}
+
 "`n========== 汇总 =========="
 $fail = @($results | Where-Object { -not $_.Ok })
 "总用例: $($results.Count)  通过: $($results.Count - $fail.Count)  失败: $($fail.Count)"
