@@ -1,4 +1,4 @@
-# 构建单文件 exe（用 Windows PowerShell 5.1 打包，保证在只有 5.1 的机器上也能跑）
+﻿# 构建单文件 exe（用 Windows PowerShell 5.1 打包，保证在只有 5.1 的机器上也能跑）
 $ErrorActionPreference = 'Stop'
 
 $root    = Split-Path -Parent $PSScriptRoot
@@ -50,7 +50,7 @@ Invoke-PS2EXE -inputFile $input `
     -description 'Switch between official and bilibili servers for Punishing Gray Raven PC' `
     -product 'PGR Switcher' `
     -company 'Neus117' `
-    -version '1.0.0.0' `
+    -version '1.0.1.0' `
     -copyright 'MIT'
 
 if (-not (Test-Path $output)) { throw 'build produced no exe' }

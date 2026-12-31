@@ -112,6 +112,19 @@ $null = Invoke-Switch -GameDir $sand -Target 'bilibili'
 $after = @(Get-ChildItem -LiteralPath $script:BackupRoot -Directory -ErrorAction SilentlyContinue).Count
 Assert-That '备份数量不超过上限' ($after -le 8) "前 $before / 后 $after"
 
+"`n===== 8. B 服启动器扫描兜底（不查注册表）====="
+$scanRoot = Join-Path $env:TEMP 'pgr_scan_case'
+if (Test-Path -LiteralPath $scanRoot) { Remove-Item -LiteralPath $scanRoot -Recurse -Force }
+$biliDir = Join-Path $scanRoot 'E\Punishing Gray Raven bilibili'
+$kuroDir = Join-Path $scanRoot 'E\KuroGames Launcher'
+New-Item -ItemType Directory -Path $biliDir -Force | Out-Null
+New-Item -ItemType Directory -Path $kuroDir -Force | Out-Null
+[System.IO.File]::WriteAllBytes((Join-Path $biliDir 'launcher.exe'), [byte[]](1, 2))
+[System.IO.File]::WriteAllBytes((Join-Path $kuroDir 'launcher.exe'), [byte[]](1, 2))
+$hit = Find-BilibiliLauncher -Roots @((Join-Path $scanRoot 'E')) -NoRegistry
+Assert-That '目录扫描能找到 B 服启动器' ($hit -eq (Join-Path $biliDir 'launcher.exe')) $hit
+Remove-Item -LiteralPath $scanRoot -Recurse -Force -ErrorAction SilentlyContinue
+
 "`n========== 汇总 =========="
 $fail = @($results | Where-Object { -not $_.Ok })
 "总用例: $($results.Count)  通过: $($results.Count - $fail.Count)  失败: $($fail.Count)"

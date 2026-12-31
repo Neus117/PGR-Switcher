@@ -329,6 +329,34 @@ function Find-MultiLauncher {
     return $null
 }
 
+function Find-BilibiliLauncher {
+    # B 服是单游启动器。优先查注册表；查不到时按目录名扫常见安装位置。
+    # 实际情况：装在 E:\Punishing Gray Raven bilibili\launcher.exe 但没有注册表记录，
+    # 只查注册表会漏掉。
+    param(
+        [string[]]$Roots,
+        [switch]$NoRegistry
+    )
+
+    if (-not $NoRegistry) {
+        $reg = Find-LauncherFromRegistry -PlatformId '10011'
+        if ($reg) { return $reg }
+    }
+
+    if (-not $Roots) { $Roots = Get-ScanRoots }
+    foreach ($r in $Roots) {
+        if (-not $r -or -not (Test-Path -LiteralPath $r)) { continue }
+        foreach ($d in (Get-ChildItem -LiteralPath $r -Directory -ErrorAction SilentlyContinue)) {
+            # 排除官服的多游戏启动器目录（名字里带 Kuro）
+            if ($d.Name -match 'Kuro') { continue }
+            if ($d.Name -notmatch 'Punishing|PGR|战双|Gray\s*Raven') { continue }
+            $exe = Join-Path $d.FullName 'launcher.exe'
+            if (Test-Path -LiteralPath $exe) { return $exe }
+        }
+    }
+    return $null
+}
+
 function Find-GameDir {
     param([string]$Hint)
     if ($Hint -and (Test-Path -LiteralPath (Join-Path $Hint 'PGR.exe'))) { return $Hint }
@@ -380,7 +408,7 @@ function Get-Settings {
         if ($cfg.LauncherB -and (Test-Path -LiteralPath $cfg.LauncherB)) { $bili = $cfg.LauncherB }
         if ($cfg.LauncherO -and (Test-Path -LiteralPath $cfg.LauncherO)) { $off = $cfg.LauncherO }
     }
-    if (-not $bili) { $bili = Find-LauncherFromRegistry -PlatformId '10011' }
+    if (-not $bili) { $bili = Find-BilibiliLauncher }
     if (-not $off) { $off = Find-MultiLauncher }
 
     return [pscustomobject]@{
@@ -1012,7 +1040,7 @@ function Invoke-ChannelCapture {
             $exe = $null
             if ($Channel -eq 'bilibili') { $exe = $s.LauncherB } else { $exe = $s.LauncherO }
             if (-not $exe -or -not (Test-Path -LiteralPath $exe)) {
-                throw ('没有找到 {0} 的启动器，无法采集。请先安装并点「重新扫描」。' -f $label)
+                throw ('没有找到{0}启动器，无法采集。请确认已安装；装好后点右上角「使用说明」→「重新扫描」。仍然找不到时，可在 config.json 里手动填写 LauncherB / LauncherO 的路径。' -f $label)
             }
 
             # 常驻横幅：启动器窗口大概率会盖住主界面，所以这里把话说全
